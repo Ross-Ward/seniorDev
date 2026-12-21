@@ -129,6 +129,7 @@ interface GameState {
     targetTasks?: number;
     lobbyKey?: string;
     categorySelectionTimer?: number | undefined;
+    sprintTasksCompleted?: number;
 }
 
 const DEFAULT_SETTINGS: GameSettings = {
@@ -179,7 +180,8 @@ function startMeeting(lobbyKey: string, callerId: string, reason: string) {
     const discussionTime = Math.floor(gameState.settings.meetingDuration * 0.6);
 
     const meetingTimer = setInterval(() => {
-        if (!gameState.currentMeeting || gameState.status !== 'meeting') {
+        // Stop once votes have been counted, or the results phase would count them again when the timer reaches 0.
+        if (!gameState.currentMeeting || gameState.status !== 'meeting' || gameState.currentMeeting.phase === 'results') {
             clearInterval(meetingTimer);
             return;
         }
@@ -204,7 +206,7 @@ function startMeeting(lobbyKey: string, callerId: string, reason: string) {
 
 function finishVoting(lobbyKey: string) {
     const gameState = lobbies.get(lobbyKey);
-    if (!gameState || !gameState.currentMeeting) return;
+    if (!gameState || !gameState.currentMeeting || gameState.currentMeeting.phase === 'results') return;
 
     // Count votes
     const voteCounts = new Map<string, number>();
@@ -467,6 +469,7 @@ io.on('connection', (socket: socketIo.Socket) => {
         gameState.currentSprint = 1;
         gameState.timer = gameState.settings.timerDuration;
         gameState.sprintProgress = 0;
+        gameState.sprintTasksCompleted = 0;
         gameState.activeSabotages = [];
         gameState.sabotageState = {
             remainingUses: gameState.settings.sabotageLimit,
@@ -653,8 +656,9 @@ io.on('connection', (socket: socketIo.Socket) => {
                 const task = gameState.tasks.find(t => t.id === taskId);
                 if (task && task.status !== 'completed') {
                     task.status = 'completed';
-                    const progressIncrement = 100 / (gameState.settings.taskCount || 8);
-                    gameState.sprintProgress = Math.min(100, Math.round(gameState.sprintProgress + progressIncrement));
+                    // Count tasks done this sprint; rounding a running total never reaches 100 for some task counts (e.g. 3, 7, 9).
+                    gameState.sprintTasksCompleted = (gameState.sprintTasksCompleted || 0) + 1;
+                    gameState.sprintProgress = Math.min(100, Math.round(100 * gameState.sprintTasksCompleted / (gameState.settings.taskCount || 8)));
                     gameState.tasksCompleted++;
                 }
             }
@@ -664,6 +668,7 @@ io.on('connection', (socket: socketIo.Socket) => {
                     // Start next sprint
                     gameState.currentSprint++;
                     gameState.sprintProgress = 0;
+                    gameState.sprintTasksCompleted = 0;
                     gameState.timer = gameState.settings.timerDuration;
                     io.to(lobbyKey).emit('new-message', {
                         id: 'system-' + Date.now(),
@@ -783,7 +788,7 @@ io.on('connection', (socket: socketIo.Socket) => {
                 } else {
                     // Migrate host if host left
                     if (gameState.hostId === socket.id && gameState.players.length > 0) {
-                        gameState.hostId = gameState.players[0].id;
+                        gameState.hostId = gameState.players[0]!.id;
                     }
                     io.to(lobbyKey).emit('state-update', gameState);
                 }
