@@ -24,7 +24,7 @@ import {
 } from 'lucide-react';
 import { clsx } from 'clsx';
 
-const socket: Socket = io('http://localhost:3001');
+const socket: Socket = io(import.meta.env.VITE_SERVER_URL ?? 'http://localhost:3001');
 
 interface GameSettings {
   timerDuration: number;
